@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Multi-PiP Dashboard — Monitor Multiple Stream</title>
+  
+  <!-- Favicon -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📺</text></svg>">
+  
+  <!-- Font and Stylesheets -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+
+  <!-- Hls.js Library for playing HLS streams -->
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+  <header>
+    <div class="logo-container">
+      <div class="logo-icon">M</div>
+      <div>
+        <h1>Multi-PiP Stream Dashboard</h1>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button class="btn btn-primary" id="btnGlobalPip">
+        <span>📺</span> Pop Out Grid (Multi-PiP)
+      </button>
+      <button class="btn btn-active" id="btnFitPip" style="display: none;">
+        <span>⚡</span> Fit Jendela PiP
+      </button>
+      <button class="btn" id="btnAddSlot">
+        <span>➕</span> Tambah Slot
+      </button>
+      <button class="btn btn-danger" id="btnClearAll">
+        <span>🗑️</span> Reset
+      </button>
+    </div>
+  </header>
+
+  <!-- Compatibility Alert Banner -->
+  <div class="compat-banner" id="compatBanner">
+    <div class="compat-status-dot"></div>
+    <span>Memeriksa dukungan fitur Picture-in-Picture...</span>
+  </div>
+
+  <!-- Main Dashboard Workspace -->
+  <main>
+    <!-- Preset Grid / Layout Manager -->
+    <div class="dashboard-controls">
+      <div class="control-group">
+        <span>Tata Letak Grid:</span>
+        <div class="grid-presets">
+          <button class="btn btn-icon preset-btn btn-active" data-cols="auto" title="Otomatis">Auto</button>
+          <button class="btn btn-icon preset-btn" data-cols="1" title="1 Kolom">1</button>
+          <button class="btn btn-icon preset-btn" data-cols="2" title="2 Kolom">2</button>
+          <button class="btn btn-icon preset-btn" data-cols="3" title="3 Kolom">3</button>
+          <button class="btn btn-icon preset-btn" data-cols="4" title="4 Kolom">4</button>
+        </div>
+      </div>
+      <div class="control-group">
+        <span class="info-note">💡 <strong>Tips:</strong> Gunakan opsi <strong>Screen/Tab Capture</strong> untuk mengambil streaming dari situs manapun (Youtube Live, Kick, Twitch, dll.) tanpa terkendala proteksi CORS / Embedding.</span>
+      </div>
+    </div>
+
+    <!-- Active Streams Grid -->
+    <div class="streams-grid" id="streamsGrid" data-layout="auto">
+      <!-- Generated dynamically by app.js -->
+    </div>
+  </main>
+
+  <!-- Toast Notifications Container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- Scripts -->
+  <script src="app.js"></script>
+</body>
+</html>
