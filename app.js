@@ -14,6 +14,7 @@ let globalPipActive = false;
 document.addEventListener('DOMContentLoaded', () => {
   initCompatibilityBanner();
   loadSlots();
+  initializeLoadedStreams();
   setupGlobalControls();
   renderGrid();
 });
@@ -172,6 +173,12 @@ function destroySlotStream(id) {
     slot.mediaStream = null;
   }
 
+  // Clear any active health intervals
+  const video = slot.playerElement;
+  if (video && video._healthInterval) {
+    clearInterval(video._healthInterval);
+  }
+
   // Destroy HLS Player instance
   if (slot.hlsPlayer) {
     slot.hlsPlayer.destroy();
@@ -185,12 +192,8 @@ function destroySlotStream(id) {
 
 // Main Render Function
 function renderGrid() {
-  const grid = document.getElementById('streamsGrid');
-  
-  // If the grid is currently inside the PiP window, we update it there
-  const targetGrid = globalPipActive && globalPipWindow 
-    ? globalPipWindow.document.getElementById('streamsGrid') 
-    : grid;
+  const doc = globalPipActive && globalPipWindow ? globalPipWindow.document : document;
+  const targetGrid = doc.getElementById('streamsGrid');
 
   if (!targetGrid) return;
 
@@ -211,7 +214,7 @@ function renderGrid() {
   }
 
   slots.forEach(slot => {
-    const card = document.createElement('div');
+    const card = doc.createElement('div');
     card.className = `stream-card`;
     card.id = `card_${slot.id}`;
     
@@ -247,6 +250,11 @@ function renderGrid() {
           ${slot.type !== 'none' ? `<span class="stream-badge type-${slot.type}">${slot.type}</span>` : ''}
         </div>
         <div class="stream-actions">
+          ${slot.type === 'embed' && (slot.url.includes('youtube.com') || slot.url.includes('youtu.be')) ? `
+            <button class="btn btn-icon" style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.15); color: #fff; font-size: 0.7rem; padding: 4px 8px; border-radius: 4px;" title="Ganti Server Bypass Youtube" onclick="window.parentScript.rotateInvidiousInstance('${slot.id}')">
+              ⚡ Server
+            </button>
+          ` : ''}
           ${slot.type !== 'none' ? `
             <button class="btn btn-icon btn-danger" title="Hentikan Stream" onclick="window.parentScript.resetSlot('${slot.id}')">
               🔄
@@ -260,13 +268,13 @@ function renderGrid() {
     `;
 
     // Content/Viewport HTML
-    const viewport = document.createElement('div');
+    const viewport = doc.createElement('div');
     viewport.className = 'stream-viewport';
     viewport.id = `viewport_${slot.id}`;
 
     // Setup overlay shown if no stream active
     if (slot.type === 'none') {
-      const setupOverlay = document.createElement('div');
+      const setupOverlay = doc.createElement('div');
       setupOverlay.className = 'setup-overlay';
       setupOverlay.innerHTML = `
         <h3>Konfigurasi Stream</h3>
@@ -331,7 +339,7 @@ function renderGrid() {
 
     // Enable Drag and Drop via handle overlay (Appended AFTER setting innerHTML)
     if (slot.type !== 'none') {
-      const handle = document.createElement('div');
+      const handle = doc.createElement('div');
       handle.className = 'stream-drag-handle';
       handle.setAttribute('draggable', 'true');
       handle.title = 'Tarik untuk memindahkan posisi video';
@@ -344,8 +352,8 @@ function renderGrid() {
 
       handle.addEventListener('dragend', () => {
         card.classList.remove('dragging');
-        const doc = globalPipActive && globalPipWindow ? globalPipWindow.document : document;
-        doc.querySelectorAll('.stream-card').forEach(c => c.classList.remove('drag-over'));
+        const activeDoc = globalPipActive && globalPipWindow ? globalPipWindow.document : document;
+        activeDoc.querySelectorAll('.stream-card').forEach(c => c.classList.remove('drag-over'));
       });
 
       card.appendChild(handle);
@@ -460,9 +468,25 @@ function startHlsStream(id) {
     hls.on(Hls.Events.ERROR, function (event, data) {
       if (data.fatal) {
         console.error('Fatal HLS error:', data);
-        showToast('HLS playback error: ' + data.details);
+        switch (data.type) {
+          case Hls.ErrorTypes.NETWORK_ERROR:
+            showToast(`Koneksi HLS terganggu untuk "${slot.title}". Mencoba memulihkan...`);
+            hls.startLoad();
+            break;
+          case Hls.ErrorTypes.MEDIA_ERROR:
+            showToast(`Masalah media HLS untuk "${slot.title}". Mencoba memulihkan...`);
+            hls.recoverMediaError();
+            break;
+          default:
+            showToast(`Koneksi HLS terputus untuk "${slot.title}". Menyambungkan ulang...`);
+            setTimeout(() => reloadStream(id), 3000);
+            break;
+        }
       }
     });
+
+    // Monitor video playback health for freezes/buffering blocks
+    monitorVideoHealth(video, slot);
   }
 
   slot.playerElement = video;
@@ -493,14 +517,11 @@ function startEmbedStream(id) {
   iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share";
   iframe.allowFullscreen = true;
 
-  // Process YouTube link to embed if normal watch link
+  // Process YouTube link through standard embed with origin tracking or fallback bypass
   let finalUrl = url;
-  if (url.includes('youtube.com/watch?v=')) {
-    const videoId = url.split('v=')[1].split('&')[0];
-    finalUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1`;
-  } else if (url.includes('youtu.be/')) {
-    const videoId = url.split('youtu.be/')[1].split('?')[0];
-    finalUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1`;
+  if (url.includes('youtube.com/watch?v=') || url.includes('youtu.be/') || url.includes('youtube.com/embed/')) {
+    slot.invidiousIndex = 0; // Default to official player with local origin tracking
+    finalUrl = getEmbedUrl(url, 0);
   } else if (url.includes('twitch.tv/') && !url.includes('player.twitch.tv')) {
     const channel = url.split('twitch.tv/')[1].split('/')[0].split('?')[0];
     finalUrl = `https://player.twitch.tv/?channel=${channel}&parent=${window.location.hostname}&autoplay=true&muted=true`;
@@ -520,7 +541,8 @@ window.parentScript = {
   removeSlot,
   startScreenShare,
   startHlsStream,
-  startEmbedStream
+  startEmbedStream,
+  rotateInvidiousInstance
 };
 
 // GLOBAL PIP MECHANISM: Moves the entire grid container into one PiP window
@@ -666,10 +688,14 @@ async function toggleGlobalPiP() {
         document.getElementById('btnGlobalPip').classList.remove('btn-danger');
         document.getElementById('btnFitPip').style.display = 'none';
 
+        // Rebuild embed elements back inside the parent document context
+        rebuildEmbedPlayers();
         renderGrid();
         showToast('Jendela melayang Multi-PiP ditutup.');
       });
 
+      // Rebuild embed elements inside the PiP context to avoid origin/iframe-transfer crashes
+      rebuildEmbedPlayers();
       // Update render inside PiP context
       renderGrid();
       showToast('Seluruh Grid dipindahkan ke jendela melayang.');
@@ -721,6 +747,105 @@ function fitPipWindow() {
   showToast('Ukuran jendela PiP telah disesuaikan dengan video');
 }
 
+// Monitors video playback to detect buffering freezes or source timeout blocks
+function monitorVideoHealth(video, slot) {
+  let lastTime = -1;
+  let freezeCount = 0;
+  let isBuffering = false;
+  let recoverTimeout = null;
+
+  video.addEventListener('waiting', () => {
+    isBuffering = true;
+    if (!recoverTimeout) {
+      recoverTimeout = setTimeout(() => {
+        if (isBuffering && slot.type !== 'none') {
+          console.log(`Stream ${slot.title} stalled, attempting reload.`);
+          reloadStream(slot.id);
+        }
+      }, 8000);
+    }
+  });
+
+  video.addEventListener('playing', () => {
+    isBuffering = false;
+    freezeCount = 0;
+    if (recoverTimeout) {
+      clearTimeout(recoverTimeout);
+      recoverTimeout = null;
+    }
+  });
+
+  const healthInterval = setInterval(() => {
+    // Stop checking if slot is removed or converted
+    if (!slot.playerElement || slot.type === 'none' || slot.type === 'embed') {
+      clearInterval(healthInterval);
+      return;
+    }
+
+    if (video.paused) return; // Ignore checks if user paused the video
+
+    if (video.currentTime === lastTime) {
+      freezeCount++;
+      if (freezeCount >= 3) { // 3 checks * 3s = 9s frozen state
+        console.log(`Stream ${slot.title} freeze detected. Auto-reconnecting...`);
+        clearInterval(healthInterval);
+        reloadStream(slot.id);
+      }
+    } else {
+      freezeCount = 0;
+      lastTime = video.currentTime;
+    }
+  }, 3000);
+
+  video._healthInterval = healthInterval;
+}
+
+// Reload HLS streams dynamically
+function reloadStream(id) {
+  const slot = slots.find(s => s.id === id);
+  if (!slot || slot.type === 'none') return;
+
+  showToast(`Stream "${slot.title}" tersendat. Menyambungkan kembali...`);
+
+  if (slot.type === 'hls') {
+    const video = slot.playerElement;
+    if (video) {
+      if (slot.hlsPlayer) {
+        slot.hlsPlayer.destroy();
+      }
+      
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: true
+      });
+      hls.loadSource(slot.url);
+      hls.attachMedia(video);
+      slot.hlsPlayer = hls;
+
+      hls.on(Hls.Events.ERROR, function (event, data) {
+        if (data.fatal) {
+          switch (data.type) {
+            case Hls.ErrorTypes.NETWORK_ERROR:
+              hls.startLoad();
+              break;
+            case Hls.ErrorTypes.MEDIA_ERROR:
+              hls.recoverMediaError();
+              break;
+            default:
+              setTimeout(() => reloadStream(id), 3000);
+              break;
+          }
+        }
+      });
+
+      monitorVideoHealth(video, slot);
+    }
+  } else if (slot.type === 'screen') {
+    showToast(`Screen share "${slot.title}" terhenti. Silakan capture ulang.`);
+    resetSlot(id);
+  }
+}
+
 // Utility Helpers
 function escapeHtml(text) {
   if (!text) return '';
@@ -746,4 +871,140 @@ function showToast(message) {
     toast.style.transition = 'all 0.3s ease';
     setTimeout(() => toast.remove(), 300);
   }, 4000);
+}
+
+// Auto-initialize streams loaded from localStorage on boot
+function initializeLoadedStreams() {
+  slots.forEach(slot => {
+    if (slot.type === 'screen') {
+      // Screen share captures require active user gesture permissions, cannot be restored automatically
+      slot.type = 'none';
+      slot.url = '';
+      slot.playerElement = null;
+    } else if (slot.type === 'hls' && slot.url) {
+      recreateHlsPlayer(slot);
+    } else if (slot.type === 'embed' && slot.url) {
+      recreateEmbedPlayer(slot);
+    }
+  });
+}
+
+function recreateHlsPlayer(slot) {
+  const doc = globalPipActive && globalPipWindow ? globalPipWindow.document : document;
+  const video = doc.createElement('video');
+  video.className = 'stream-element';
+  video.controls = true;
+  video.autoplay = true;
+  video.playsInline = true;
+  video.muted = true;
+
+  if (slot.url.endsWith('.mp4') || !window.Hls) {
+    video.src = slot.url;
+  } else {
+    const hls = new Hls({
+      enableWorker: true,
+      lowLatencyMode: true
+    });
+    hls.loadSource(slot.url);
+    hls.attachMedia(video);
+    slot.hlsPlayer = hls;
+
+    hls.on(Hls.Events.ERROR, function (event, data) {
+      if (data.fatal) {
+        switch (data.type) {
+          case Hls.ErrorTypes.NETWORK_ERROR:
+            hls.startLoad();
+            break;
+          case Hls.ErrorTypes.MEDIA_ERROR:
+            hls.recoverMediaError();
+            break;
+          default:
+            setTimeout(() => reloadStream(slot.id), 3000);
+            break;
+        }
+      }
+    });
+
+    monitorVideoHealth(video, slot);
+  }
+  slot.playerElement = video;
+}
+
+function recreateEmbedPlayer(slot) {
+  const doc = globalPipActive && globalPipWindow ? globalPipWindow.document : document;
+  const iframe = doc.createElement('iframe');
+  iframe.className = 'stream-element';
+  iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share";
+  iframe.allowFullscreen = true;
+
+  let finalUrl = slot.url;
+  if (slot.url.includes('youtube.com/watch?v=') || slot.url.includes('youtu.be/') || slot.url.includes('youtube.com/embed/')) {
+    finalUrl = getEmbedUrl(slot.url, slot.invidiousIndex || 0);
+  } else if (slot.url.includes('twitch.tv/') && !slot.url.includes('player.twitch.tv')) {
+    const channel = slot.url.split('twitch.tv/')[1].split('/')[0].split('?')[0];
+    finalUrl = `https://player.twitch.tv/?channel=${channel}&parent=${window.location.hostname}&autoplay=true&muted=true`;
+  }
+
+  iframe.src = finalUrl;
+  slot.playerElement = iframe;
+}
+
+const INVIDIOUS_INSTANCES = [
+  'invidious.privacydev.net',
+  'invidious.projectsegfau.lt',
+  'invidious.lunar.icu',
+  'yewtu.be'
+];
+
+// Helper to resolve an embed URL (Index 0 = Official with origin parameter, Index > 0 = Invidious)
+function getEmbedUrl(url, index = 0) {
+  let videoId = '';
+  if (url.includes('youtube.com/watch?v=')) {
+    videoId = url.split('v=')[1].split('&')[0];
+  } else if (url.includes('youtu.be/')) {
+    videoId = url.split('youtu.be/')[1].split('?')[0];
+  } else if (url.includes('youtube.com/embed/')) {
+    videoId = url.split('youtube.com/embed/')[1].split('?')[0];
+  }
+
+  if (index === 0) {
+    // Official youtube-nocookie embed with strict local origin parameter to pass browser verification
+    const parentOrigin = window.location.origin;
+    return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&mute=1&enablejsapi=1&origin=${encodeURIComponent(parentOrigin)}`;
+  } else {
+    // Fallback bypass instances
+    const idx = (index - 1) % INVIDIOUS_INSTANCES.length;
+    const domain = INVIDIOUS_INSTANCES[idx];
+    return `https://${domain}/embed/${videoId}?autoplay=1&muted=1`;
+  }
+}
+
+// Rotate through official player and bypass instances
+function rotateInvidiousInstance(id) {
+  const slot = slots.find(s => s.id === id);
+  if (!slot || slot.type !== 'embed') return;
+
+  slot.invidiousIndex = (slot.invidiousIndex || 0) + 1;
+  saveSlotsState();
+  
+  // Recreate the player element
+  recreateEmbedPlayer(slot);
+  renderGrid();
+  
+  if (slot.invidiousIndex % (INVIDIOUS_INSTANCES.length + 1) === 0) {
+    showToast(`Mencoba memuat ulang YouTube via Player Resmi`);
+  } else {
+    const fallbackIdx = (slot.invidiousIndex - 1) % INVIDIOUS_INSTANCES.length;
+    const currentDomain = INVIDIOUS_INSTANCES[fallbackIdx];
+    showToast(`Mencoba memuat ulang YouTube via server alternatif: ${currentDomain}`);
+  }
+}
+
+// Cleanly rebuilds all embed iframes so they load with fresh origin policies inside the new window
+function rebuildEmbedPlayers() {
+  slots.forEach(slot => {
+    if (slot.type === 'embed' && slot.url) {
+      recreateEmbedPlayer(slot);
+    }
+  });
 }
