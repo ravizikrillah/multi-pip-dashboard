@@ -1,1 +1,10 @@
 .vercel
+node_modules/
+*.pem
+*.key
+*.jks
+*.keystore
+.env
+.env.*
+.DS_Store
+*.log
