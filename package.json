@@ -1,0 +1,18 @@
+{
+  "name": "multi-pip-dashboard",
+  "version": "1.0.0",
+  "description": "Multi PiP Video Dashboard Application",
+  "main": "index.html",
+  "homepage": "https://multi-pip-dashboard.vercel.app/",
+  "scripts": {
+    "start": "npx serve ."
+  },
+  "keywords": [
+    "pip",
+    "dashboard",
+    "video",
+    "multi-pip"
+  ],
+  "author": "Ravizikrillah",
+  "license": "MIT"
+}
